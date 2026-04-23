@@ -260,6 +260,12 @@ typedef struct _meshtastic_ModuleConfig_TrafficManagementConfig {
     bool exhaust_hop_position;
     /* Preserve hop_limit for router-to-router traffic */
     bool router_preserve_hops;
+    /* Enable dropping of non-essential messages on the public channel */
+    bool drop_public_nonessential_enabled;
+    /* Enable dropping of nodeinfo broadcasts */
+    bool nodeinfo_dedup_enabled;
+    /* Time window for nodeinfo deduplication */
+    uint32_t nodeinfo_dedup_window_secs;
 } meshtastic_ModuleConfig_TrafficManagementConfig;
 
 /* Serial Config */

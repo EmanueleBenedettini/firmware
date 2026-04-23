@@ -396,6 +396,10 @@ typedef struct _meshtastic_TrafficManagementStats {
     uint32_t hop_exhausted_packets;
     /* Number of times router hop preservation was applied */
     uint32_t router_hops_preserved;
+    /* Number of times info packet was dropped */
+    uint32_t nodeinfo_dedup_drops;
+    /* Number of times nonessential packet where dropped */
+    uint32_t public_nonessential_drops;
 } meshtastic_TrafficManagementStats;
 
 /* Health telemetry metrics */

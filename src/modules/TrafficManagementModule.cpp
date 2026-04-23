@@ -979,6 +979,41 @@ ProcessMessage TrafficManagementModule::handleReceived(const meshtastic_MeshPack
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Nodeinfo Deduplication
+    // -------------------------------------------------------------------------
+    // Drop too frequent nodeinfo broadcasts originated from nodes in bootloop or misconfigured.
+    if (!isFromUs(&mp) && !isToUs(&mp)) {
+        if (cfg.nodeinfo_dedup_enabled && mp.decoded.portnum == meshtastic_PortNum_NODEINFO_APP) {
+            meshtastic_User user = meshtastic_User_init_zero;
+            if (pb_decode_from_bytes(mp.decoded.payload.bytes, mp.decoded.payload.size, &meshtastic_User_msg, &user)) {
+                if (shouldDropNodeInfo(&mp, &user, nowMs)) {
+                    logAction("drop", &mp, "nodeinfo-dedup");
+                    incrementStat(&stats.nodeinfo_dedup_drops);
+                    ignoreRequest = true;        // Suppress NAK
+                    return ProcessMessage::STOP; // Consumed — duplicate will not be rebroadcast
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Public Messages
+    // -------------------------------------------------------------------------
+    // Drop packets on public channel other than nodeinfo, position, or telemetry to avoid amplifying channel congestion.
+    // This enables users to see each other's presence via nodeinfo and position updates, but suppresses other chatter that may be less essential to share on a public channel.
+    if (cfg.drop_public_nonessential_enabled){
+        if(!mp.pki_encrypted && !isToUs(&mp) && !isFromUs(&mp) &&
+            mp.decoded.portnum != meshtastic_PortNum_NODEINFO_APP &&
+            //mp.decoded.portnum != meshtastic_PortNum_TELEMETRY_APP &&
+            mp.decoded.portnum != meshtastic_PortNum_POSITION_APP) {
+            logAction("drop", &mp, "public-nonessential");
+            incrementStat(&stats.public_nonessential_drops);
+            ignoreRequest = true;        // Suppress NAK
+            return ProcessMessage::STOP; // Consumed — will not be rebroadcast
+        }
+    }
+
     return ProcessMessage::CONTINUE;
 }
 
@@ -1392,6 +1427,38 @@ bool TrafficManagementModule::shouldDropUnknown(const meshtastic_MeshPacket *p, 
                      drop ? "DROP" : "at-limit");
     }
     return drop;
+#endif
+}
+
+bool TrafficManagementModule::shouldDropNodeInfo(const meshtastic_MeshPacket *p, const meshtastic_User *user, uint32_t nowMs)
+{
+#if TRAFFIC_MANAGEMENT_CACHE_SIZE == 0
+    (void)p;
+    (void)pos;
+    (void)nowMs;
+    return false;
+#else
+    const uint32_t minIntervalMs = secsToMs(Default::getConfiguredOrDefault(
+        moduleConfig.traffic_management.nodeinfo_dedup_window_secs, default_traffic_mgmt_nodeinfo_dedup_window_secs));
+
+    bool isNew = false;
+    concurrency::LockGuard guard(&cacheLock);
+    UnifiedCacheEntry *entry = findOrCreateEntry(p->from, &isNew);
+    if (!entry)
+        return false;
+
+    // check time window
+    // When minIntervalMs == 0, deduplication is disabled (withinInterval = false means never drop)
+    const bool withinInterval =
+        (minIntervalMs != 0) && isWithinWindow(nowMs, fromRelativeInfoTime(entry->pos_time), minIntervalMs);
+
+    TM_LOG_DEBUG("NodeInfo dedup 0x%08x: within=%d new=%d", p->from, withinInterval, isNew);
+
+    // Update cache entry
+    entry->pos_time = toRelativeInfoTime(nowMs);
+
+    // Drop only if within the minimum interval
+    return withinInterval;
 #endif
 }
 

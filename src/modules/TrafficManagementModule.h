@@ -15,13 +15,15 @@
  * - Position deduplication (drop redundant position broadcasts)
  * - Per-node rate limiting (throttle chatty nodes)
  * - Unknown packet filtering (drop undecoded packets from repeat offenders)
- * - NodeInfo direct response (answer queries from cache to reduce mesh chatter)
  * - Local-only telemetry/position (exhaust hop_limit for local broadcasts)
  * - Router hop preservation (maintain hop_limit for router-to-router traffic)
+ * - NodeInfo direct response (answer queries from cache to reduce mesh chatter)
+ * - NodeInfo deduplication (drop redundant NodeInfo requests)
+ * - Public channel optimization (drop non-essential packets on public channel)
  *
  * Memory Optimization:
  * Uses a unified cache with cuckoo hashing for O(1) lookups and 56% memory reduction
- * compared to separate per-feature caches. Timestamps are stored as 8-bit relative
+ * compared to separate per-feature caches. Timestamps are stored as 8-bit relative 
  * offsets from a rolling epoch to further reduce memory footprint.
  */
 class TrafficManagementModule : public MeshModule, private concurrency::OSThread
@@ -178,6 +180,7 @@ class TrafficManagementModule : public MeshModule, private concurrency::OSThread
     uint16_t posTimeResolution = 60;     // Seconds per tick for position
     uint16_t rateTimeResolution = 60;    // Seconds per tick for rate limiting
     uint16_t unknownTimeResolution = 60; // Seconds per tick for unknown tracking
+    uint16_t InfoTimeResolution = 60;    // Seconds per tick for info tracking
 
     // Calculate resolution from configured interval (called once at startup)
     static uint16_t calcTimeResolution(uint32_t intervalSecs)
@@ -212,6 +215,9 @@ class TrafficManagementModule : public MeshModule, private concurrency::OSThread
 
     uint8_t toRelativeUnknownTime(uint32_t nowMs) const { return toRelativeTime(nowMs, unknownTimeResolution); }
     uint32_t fromRelativeUnknownTime(uint8_t t) const { return fromRelativeTime(t, unknownTimeResolution); }
+
+    uint8_t toRelativeInfoTime(uint32_t nowMs) const { return toRelativeTime(nowMs, InfoTimeResolution); }
+    uint32_t fromRelativeInfoTime(uint8_t t) const { return fromRelativeTime(t, InfoTimeResolution); }
 
     // Epoch reset when any timestamp approaches overflow
     // With max resolution of 339 sec, 200 ticks = ~19 hours (safe margin for 24h max)
@@ -328,6 +334,8 @@ class TrafficManagementModule : public MeshModule, private concurrency::OSThread
     bool isMinHopsFromRequestor(const meshtastic_MeshPacket *p) const;
     bool isRateLimited(NodeNum from, uint32_t nowMs);
     bool shouldDropUnknown(const meshtastic_MeshPacket *p, uint32_t nowMs);
+    bool shouldDropNodeInfo(const meshtastic_MeshPacket *p, const meshtastic_User *user, uint32_t nowMs);
+    bool shouldDropPublicNonEssential(const meshtastic_MeshPacket *p) const;
 
     void logAction(const char *action, const meshtastic_MeshPacket *p, const char *reason) const;
     void incrementStat(uint32_t *field);
